@@ -4,26 +4,9 @@ local abs = math.abs
 local max = math.max
 local sqrt = math.sqrt
 
-local rotationframes = 128
-
 ---@diagnostic disable-next-line: duplicate-type
 ---@alias unit_number uint64
 ---@alias surface_index integer
-
----@class TrainRecord
----@field frame integer
----@field frame_progress number         -- fractional progress within current frame [0,1)
----@field ticks_until_update integer?   -- how many ticks can be skipped before the frame might change
----@field animations LuaRenderObject[]  -- Array of all possible animation sheets the locomotive can use
----@field active_sheet integer? Currently active sheet index
----@field prev_direction integer? Previously used direction index
----@field animation_speed_multiplier number Multiplier for animation speed based on locomotive speed
----@field config AnimatedTrainsConfig   -- cached config for this locomotive
----@field sheets_numbers table                  -- cached sheet number for this locomotive
----@field sheets_offsets table                  -- cached sheet offset for this locomotive
----@field frames_per_rotation integer
----@field frame_factor number           -- frames_per_rotation / four_pi_squared
----@field skipped_ticks integer				  -- Number of ticks that haven't progressed the animation
 
 ---@class Frustum
 ---@field x number x position of the player
@@ -33,15 +16,13 @@ local rotationframes = 128
 ---@field debug_rect BoundingBox? Bounding box of the frustum for debug drawing
 
 script.on_init(function()
-	---@type table<unit_number, TrainRecord>
-	storage.locomotives = {}
+	---@type table<unit_number, LuaRenderObject>
+	storage.carriage_animations = {}
 end)
 
 local configs = require("global/config_loader").get_rolling_stock_config()
 
-local LOCOMOTIVE_STOCK = {
-	-- "Decapod_locomotive"
-}
+local LOCOMOTIVE_STOCK = {}
 
 local locos = {}
 ---@type table<string, AnimatedTrainsConfig>
@@ -52,9 +33,11 @@ for name, config in pairs(configs) do
 		entity_to_config[name .. "-ATL"] = config
 end
 
-local CAHCE_UPDATE_INTERVAL = 20
+local CACHE_UPDATE_INTERVAL = 20
 local frustums_cache = {}
 local frustums_cache_tick = -1
+
+---@type table<unit_number, LuaEntity>
 local visible_locos_cache = {}
 local frustum_margin = 1.1
 
@@ -68,7 +51,7 @@ local function draw_bbox(top, left, bottom, right, surface)
 		left_top = {left, top},
 		right_bottom = {right, bottom},
 		surface = surface,
-		time_to_live = CAHCE_UPDATE_INTERVAL,
+		time_to_live = CACHE_UPDATE_INTERVAL,
 		draw_on_ground = false
 	}
 end
@@ -84,7 +67,7 @@ local function draw_dot(x, y, surface, color, text)
 		filled = true,
 		target = {x, y},
 		surface = surface,
-		time_to_live = CAHCE_UPDATE_INTERVAL,
+		time_to_live = CACHE_UPDATE_INTERVAL,
 		draw_on_ground = false
 	}
 	if text then
@@ -92,7 +75,7 @@ local function draw_dot(x, y, surface, color, text)
 			text = text,
 			target = {x - 1, y - .75},
 			surface = surface,
-			time_to_live = CAHCE_UPDATE_INTERVAL,
+			time_to_live = CACHE_UPDATE_INTERVAL,
 			color = {r = 1, g = 1, b = 1, a = 1},
 			scale = 2,
 			draw_on_ground = false
@@ -244,217 +227,48 @@ local function get_visible_locomotives(players_by_surface)
 	return visible_locos
 end
 
----@type table<string, table<integer, table<integer, integer>>>
-local sheet_indices_numbers = {}
----@type table<string, table<integer, table<integer, integer>>>
-local sheet_indices_offsets = {}
-for name, config in pairs(entity_to_config) do
-  ---@diagnostic disable-next-line: need-check-nil
-  local spritterLua = config.layers[1].spritter_table
-  local frames_per_sheet = spritterLua.line_length * spritterLua.lines_per_file
 
-  local sheet_numbers = {}
-  local sheet_offsets = {}
-  local sheet_number = 0
-  local index = 0
-  for direction = 0, rotationframes - 1  do
-    sheet_numbers[direction] = {}
-    sheet_offsets[direction] = {}
+-- local profiler = helpers.create_profiler(true)
+----
 
-    for frame = 0, config.frames_per_rotation - 1 do
-      sheet_numbers[direction][frame] = sheet_number
-			sheet_offsets[direction][frame] = index
-      index = index + 1
-
-      if index >= frames_per_sheet then
-        sheet_number = sheet_number + 1
-        index = 0
-      end
-    end
-  end
-  sheet_indices_numbers[name] = sheet_numbers
-  sheet_indices_offsets[name] = sheet_offsets
-end
-
----@param train_record TrainRecord
----@param locomotive LuaEntity
-local function create_sheets(train_record, locomotive)
-	local config = train_record.config
-	train_record.animations = {}
-	
-	if not config.layers[1] then error("First layer does not exist") end
-
-	for sheet = 0, config.layers[1].spritter_table.file_count - 1 do
-		local animation = rendering.draw_animation{
-			animation = "atl-" .. config.name .. "-" .. sheet,
-			orientation = 0,
-			render_layer = "object",
-			target = locomotive,
-			surface = locomotive.surface,
-			animation_offset = 0,
-			animation_speed = 0,
-			visible = false
-		}
-		train_record.animations[sheet] = animation
-	end
-end
-
----@param frame_progress number   -- fractional progress in [0,1)
----@param abs_frame_delta number  -- absolute number of frames advanced per tick
----@return integer
-local function compute_ticks_until_update(frame_progress, abs_frame_delta)
-	if abs_frame_delta <= 0 then
-		return 0
-	end
-
-	local remaining = 1 - frame_progress
-	local ticks = ceil(remaining / abs_frame_delta) - 1
-	if ticks < 0 then
-		return 0
-	end
-	return ticks
-end
-
-local four_pi_squared = 4 * math.pi^2
----@param locomotives table<unit_number, LuaEntity>
-local function draw_locomotives(locomotives)
-	local known_trains = storage.locomotives
-
-	for unit_number, locomotive in pairs(locomotives) do
+local function draw_locomotives_rotated_animation()
+	local animations = storage.carriage_animations
+	for unit_number, locomotive in pairs(visible_locos_cache) do
 		if not locomotive.valid then
-			known_trains[unit_number] = nil
+			animations[unit_number] = nil
 			goto continue
-		end
-
-		local train_record = known_trains[unit_number]
-		if not train_record then
-			local config = entity_to_config[locomotive.name]
-			local frames_per_rotation = config.frames_per_rotation
-
-			train_record = {
-				frame = 0,
-				frame_progress = 0,
-				ticks_until_update = 0,
-				skipped_ticks = 0,
-				animation_speed_multiplier = config.animation_speed_multiplier or 1,
-				prev_direction = nil,
-				active_sheet = nil,
-
-				config = config,
-				sheets_numbers = sheet_indices_numbers[locomotive.name],
-				sheets_offsets = sheet_indices_offsets[locomotive.name],
-
-				frames_per_rotation = frames_per_rotation,
-				frame_factor = frames_per_rotation / four_pi_squared,
-			}
-			create_sheets(train_record, locomotive)
-			known_trains[unit_number] = train_record
 		end
 		
-		local frames_per_rotation = train_record.frames_per_rotation
+		local config = entity_to_config[locomotive.name]
+		if not config then goto continue end
 
-		---@cast locomotive.speed -?
-		local speed = locomotive.speed * train_record.animation_speed_multiplier
-		local direction = floor(locomotive.orientation * rotationframes)
-		local prev_direction = train_record.prev_direction
-
-		if speed == 0 then
-			train_record.ticks_until_update = nil
-			train_record.skipped_ticks = 0
-
-			if prev_direction == direction then
-				goto continue
-			end
-
-			local frame = train_record.frame
-			local sheet_number = train_record.sheets_numbers[direction][frame]
-			local index = train_record.sheets_offsets[direction][frame]
-			local animation = train_record.animations[sheet_number]
-
-			animation.animation_offset = index
-
-			local active_sheet = train_record.active_sheet
-			if active_sheet ~= sheet_number then
-				if active_sheet then
-					---@diagnostic disable-next-line: need-check-nil
-					train_record.animations[active_sheet].visible = false
-				end
-				animation.visible = true
-				train_record.active_sheet = sheet_number
-			end
-
-			train_record.prev_direction = direction
-			goto continue
+		local animation = animations[unit_number]
+		if not animation then
+			animation = rendering.draw_animation{
+					animation = "atl-" .. config.name,
+					target = locomotive,
+					orientation_target = locomotive,
+					surface = locomotive.surface,
+					use_target_orientation = true,
+					render_layer = "object",
+					animation_speed = 0
+				}
+				animations[unit_number] = animation
 		end
-
-		local frame_delta = speed * train_record.frame_factor
-		-- Above is the simplified version of:
-		-- local frames_per_circle = config.frames_per_rotation/(math.pi * 2)
-		-- local angle_delta = (speed / 6.28) * frames_per_circle
-
-		-- Same direction and we know we cannot hit the next frame yet
-		if prev_direction == direction then
-			local ticks_until_update = train_record.ticks_until_update
-			if ticks_until_update and ticks_until_update > 0 then
-				train_record.ticks_until_update = ticks_until_update - 1
-				train_record.skipped_ticks = train_record.skipped_ticks + 1
-				goto continue
-			end
-		end
-
-		-- Full update: apply skipped ticks + this tick
-		local elapsed_ticks = train_record.skipped_ticks + 1
-		train_record.skipped_ticks = 0
-
-		local frame = train_record.frame
-		local frame_progress = train_record.frame_progress + frame_delta * elapsed_ticks
-
-		-- floor() works for positive and negative values, but we want frame_progress normalized to [0,1)
-		local whole_frames = floor(frame_progress)
-		frame_progress = frame_progress - whole_frames
-		frame = (frame + whole_frames) % frames_per_rotation
-
-		local frame_changed = (frame ~= train_record.frame)
-		local direction_changed = (direction ~= prev_direction)
-
-		train_record.frame = frame
-		train_record.frame_progress = frame_progress
-		train_record.prev_direction = direction
-		train_record.ticks_until_update = compute_ticks_until_update(frame_progress, abs(frame_delta))
-
-		if not frame_changed and not direction_changed then
-			goto continue
-		end
-
-		local sheet_number = train_record.sheets_numbers[direction][frame]
-		local index = train_record.sheets_offsets[direction][frame]
-		local animation = train_record.animations[sheet_number]
-
-		animation.animation_offset = index
-
-		local active_sheet = train_record.active_sheet
-		if active_sheet ~= sheet_number then
-			if active_sheet then
-				---@diagnostic disable-next-line: need-check-nil
-				train_record.animations[active_sheet].visible = false
-			end
-			animation.visible = true
-			train_record.active_sheet = sheet_number
-		end
+		
+		animation.animation_speed = (locomotive.speed or 0) * (config.animation_speed_multiplier or 0)
 
 		::continue::
 	end
 end
 
--- local profiler = helpers.create_profiler(true)
-
 ---@param event EventData.on_tick
 script.on_event(defines.events.on_tick, function(event)
+
 	local frustums_by_surface
-	local visible_locos = visible_locos_cache
 	local tick = event.tick
 	
-	if (tick % CAHCE_UPDATE_INTERVAL) == 0 or frustums_cache_tick < 0 then
+	if (tick % CACHE_UPDATE_INTERVAL) == 0 or frustums_cache_tick < 0 then
 		frustums_by_surface = get_players_frustums()
 		
 		frustums_cache = frustums_by_surface
@@ -462,16 +276,13 @@ script.on_event(defines.events.on_tick, function(event)
 		
 		visible_locos_cache = get_visible_locomotives(frustums_by_surface)
 	end
-	
-	frustums_by_surface = frustums_cache
-	visible_locos = visible_locos_cache
-	
+
 	-- profiler.reset()
-	-- for i=1,5000 do
-	draw_locomotives(visible_locos)
-	-- end
+	-- -- for i=1,5000 do
+		draw_locomotives_rotated_animation()
+	-- -- end
 	-- profiler.stop()
-	-- game.print( profiler )
+	-- -- game.print( profiler )
 end)
 
 ---@type AnimatedRollingStockBuiltEventLibrary
