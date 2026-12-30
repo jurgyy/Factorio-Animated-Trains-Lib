@@ -80,19 +80,19 @@ entity_built.on_built_entity = function(event)
   local entity = event.entity
   if not entity or not entity.valid then return end
 
-  local source_name = atl_name_to_name[entity.ghost_name]
-  local atl_name = name_to_atl_name[entity.name]
-  if not source_name and not atl_name  then return end
-
   if entity.type == "entity-ghost" and (entity.ghost_type == "cargo-wagon" or entity.ghost_type == "locomotive") then
+    local source_name = atl_name_to_name[entity.ghost_name]
     if source_name then
       -- ATL ghost build
       handle_atl_ghost_built(event, entity, source_name)
-    -- else
+      -- else
       -- Source ghost built
       -- Do nothing
     end
   else
+    local source_name = atl_name_to_name[entity.name]
+    local atl_name = name_to_atl_name[entity.name]
+    if not source_name and not atl_name  then return end
     -- local source_name = atl_name_to_name[entity.name]
     if source_name then
       -- ATL entity built
