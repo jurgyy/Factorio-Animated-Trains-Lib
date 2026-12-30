@@ -131,10 +131,33 @@ entity_built.on_built_entity_filter = {
 entity_built.on_robot_built_entity_filter = entity_built.on_built_entity_filter
 entity_built.script_built_filter = entity_built.on_built_entity_filter
 
+entity_built.on_player_setup_blueprint = function(event)
+  local blueprint = event.stack
+	if not blueprint then return log("No item stack for this blueprint?") end
+	local entities = blueprint.get_blueprint_entities()
+	if not entities then return log("No entities in this blueprint") end
+
+  local changed = false
+  for _, entity in pairs(entities) do
+    local source_name = atl_name_to_name[entity.name]
+    if not source_name then goto continue end
+
+    entity.name = source_name
+    changed = true
+
+    ::continue::
+  end
+
+  if changed then
+    blueprint.set_blueprint_entities(entities)
+  end
+end
+
 ---@class AnimatedRollingStockBuiltEventLibrary
 ---@field on_built_entity fun(event: EventData.on_built_entity)
 ---@field on_robot_built_entity fun(event: EventData.on_built_entity)
 ---@field script_raised_built fun(event: EventData.on_built_entity)
+---@field on_player_setup_blueprint fun(event: EventData.on_player_setup_blueprint)
 ---@field on_built_entity_filter table
 ---@field on_robot_built_entity_filter table
 ---@field script_built_filter table
