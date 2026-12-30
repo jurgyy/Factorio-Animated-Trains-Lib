@@ -65,6 +65,14 @@ local function handle_source_loco_built(event, entity, atl_name)
   call_remote_built_events(source_entity_name, event)
 end
 
+local function handle_atl_ghost_built(event, entity, source_name)
+  if not prototypes.entity[source_name] then return end
+
+  local upgrade_order = entity.order_upgrade{target = source_name, force = entity.force}
+  if not upgrade_order then error("Upgrade order failed from entity " .. entity.name .. " to entity " .. source_name); return end
+  entity.apply_upgrade(source_name, nil)
+end
+
 local entity_built = {}
 
 ---@param event EventData.on_built_entity
@@ -72,16 +80,27 @@ entity_built.on_built_entity = function(event)
   local entity = event.entity
   if not entity or not entity.valid then return end
 
-  game.print("Entity built event triggered for entity: " .. event.entity.name, {skip=defines.print_skip.never, sound = defines.print_sound.never})
-
+  local source_name = atl_name_to_name[entity.ghost_name]
   local atl_name = name_to_atl_name[entity.name]
-  local source_name = atl_name_to_name[entity.name]
-  if source_name then
-    -- ATL entity built
-    call_remote_built_events(source_name, event)
-  elseif atl_name then
-    -- Source entity built
-    handle_source_loco_built(event, entity, atl_name)
+  if not source_name and not atl_name  then return end
+
+  if entity.type == "entity-ghost" and (entity.ghost_type == "cargo-wagon" or entity.ghost_type == "locomotive") then
+    if source_name then
+      -- ATL ghost build
+      handle_atl_ghost_built(event, entity, source_name)
+    -- else
+      -- Source ghost built
+      -- Do nothing
+    end
+  else
+    -- local source_name = atl_name_to_name[entity.name]
+    if source_name then
+      -- ATL entity built
+      call_remote_built_events(source_name, event)
+    elseif atl_name then
+      -- Source entity built
+      handle_source_loco_built(event, entity, atl_name)
+    end
   end
 end
 
@@ -93,16 +112,20 @@ entity_built.on_robot_built_entity = entity_built.on_built_entity
 entity_built.script_raised_built = entity_built.on_built_entity
 
 entity_built.on_built_entity_filter = {
-  -- {filter = "name", name = "entity-ghost"},
-  -- {filter = "type", type = "entity-ghost", mode = "and"},
-  -- {filter = "ghost_type", type = "locomotive", mode = "and"},
+  {filter = "name", name = "entity-ghost"},
+  {mode = "and", filter = "type", type = "entity-ghost"},
+  {mode = "and", filter = "ghost_type", type = "locomotive"},
+  
+  {mode = "or", filter = "name", name = "entity-ghost"},
+  {mode = "and", filter = "type", type = "entity-ghost"},
+  {mode = "and", filter = "ghost_type", type = "cargo-wagon"},
 
   -- {filter = "name", name = "entity-ghost", mode = "or"},
   -- {filter = "type", type = "entity-ghost", mode = "and"},
   -- {filter = "ghost_type", type = "cargo-wagon", mode = "and"},
 
-  {filter = "type", type = "locomotive", mode = "or"},
-  {filter = "type", type = "cargo-wagon", mode = "or"},
+  {mode = "or", filter = "type", type = "locomotive"},
+  {mode = "or", filter = "type", type = "cargo-wagon"},
 }
 
 entity_built.on_robot_built_entity_filter = entity_built.on_built_entity_filter
