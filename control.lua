@@ -20,17 +20,14 @@ script.on_init(function()
 	storage.carriage_animations = {}
 end)
 
-local configs = require("global/config_loader").get_rolling_stock_config()
+local name_to_config = require("global/config_loader").get_rolling_stock_config()
 
 local LOCOMOTIVE_STOCK = {}
 
-local locos = {}
----@type table<string, AnimatedTrainsConfig>
-local entity_to_config = {}
-for name, config in pairs(configs) do
+local atl_name_to_config = {}
+for name, config in pairs(name_to_config) do
     table.insert(LOCOMOTIVE_STOCK, name .. "-ATL")
-		locos[name .. "-ATL"] = true
-		entity_to_config[name .. "-ATL"] = config
+		atl_name_to_config[name .. "-ATL"] = config
 end
 
 local CACHE_UPDATE_INTERVAL = 20
@@ -199,7 +196,7 @@ local function get_visible_locomotives(players_by_surface)
 			if skip_for_all_players then goto continue_train end
 
 			for _, locomotive in pairs(train.carriages) do
-				if not locos[locomotive.name] then goto continue_carriage end
+				if not atl_name_to_config[locomotive.name] then goto continue_carriage end
 				--for _, locomotive in pairs(loco_list) do
 				---@cast locomotive.position MapPosition.struct
 				local lx = locomotive.position.x
@@ -211,10 +208,10 @@ local function get_visible_locomotives(players_by_surface)
 						local d = dx * dx + dy * dy
 						if d <= p.max_dist_sq then
 							visible_locos[locomotive.unit_number] = locomotive
-							--draw_dot(lx, ly, surface_index, GREEN, string.format("%.1f", d)) -- Debug
+							--draw_dot(lx, ly, surface_index, GREEN, string.format("%.1f\r\n%.1f", d, p.max_dist_sq)) -- Debug
 							break
 						else
-							--draw_dot(lx, ly, surface_index, RED, string.format("%.1f", d)) -- Debug
+							--draw_dot(lx, ly, surface_index, RED, string.format("%.1f\n%.1f", d, p.max_dist_sq)) -- Debug
 						end
 					end
 				--end
@@ -231,7 +228,7 @@ end
 -- local profiler = helpers.create_profiler(true)
 ----
 
-local function draw_locomotives_rotated_animation()
+local function update_animation_speeds()
 	local animations = storage.carriage_animations
 	for unit_number, locomotive in pairs(visible_locos_cache) do
 		if not locomotive.valid then
@@ -239,21 +236,12 @@ local function draw_locomotives_rotated_animation()
 			goto continue
 		end
 		
-		local config = entity_to_config[locomotive.name]
+		local config = atl_name_to_config[locomotive.name]
 		if not config then goto continue end
 
 		local animation = animations[unit_number]
 		if not animation then
-			animation = rendering.draw_animation{
-					animation = "atl-" .. config.name,
-					target = locomotive,
-					orientation_target = locomotive,
-					surface = locomotive.surface,
-					use_target_orientation = true,
-					render_layer = "object",
-					animation_speed = 0
-				}
-				animations[unit_number] = animation
+			error("Animation not found for locomotive: " .. locomotive.name .. " unit_number: " .. unit_number)
 		end
 		
 		animation.animation_speed = (locomotive.speed or 0) * (config.animation_speed_multiplier or 0)
@@ -264,7 +252,6 @@ end
 
 ---@param event EventData.on_tick
 script.on_event(defines.events.on_tick, function(event)
-
 	local frustums_by_surface
 	local tick = event.tick
 	
@@ -279,7 +266,7 @@ script.on_event(defines.events.on_tick, function(event)
 
 	-- profiler.reset()
 	-- -- for i=1,5000 do
-		draw_locomotives_rotated_animation()
+		update_animation_speeds()
 	-- -- end
 	-- profiler.stop()
 	-- -- game.print( profiler )

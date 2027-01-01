@@ -4,21 +4,44 @@ local rolling_stock_config = config_loader.get_rolling_stock_config()
 
 local name_to_atl_name = {}
 local atl_name_to_name = {}
+
 for entity_name, _ in pairs(rolling_stock_config) do
   local atl_name = entity_name .. "-ATL"
   name_to_atl_name[entity_name] = atl_name
   atl_name_to_name[atl_name] = entity_name
 end
 
+
+---@param entity LuaEntity
+---@param config AnimatedTrainsConfig
+---@return LuaRenderObject
+local function draw_animation(entity, config)
+  local animations = storage.carriage_animations
+  local animation = rendering.draw_animation{
+      animation = "atl-" .. config.name,
+      target = entity,
+      orientation_target = entity,
+      surface = entity.surface,
+      use_target_orientation = true,
+      render_layer = "object",
+      animation_speed = 0
+    }
+    ---@cast entity.unit_number unit_number
+    animations[entity.unit_number] = animation
+    return animation
+end
+
+
 ---@param source_entity_name string
 ---@param event EventData.on_built_entity
-local function call_remote_built_events(source_entity_name, event)
+local function draw_and_call_remote_built_events(source_entity_name, event)
   local remotes = entity_built_configs[source_entity_name]
   if remotes then
     for _, remote_interface in pairs(remotes) do
       remote.call(remote_interface.remote_interface, remote_interface.remote_function, event)
     end
   end
+  draw_animation(event.entity, rolling_stock_config[source_entity_name])
 end
 
 ---@param event EventData.on_built_entity
@@ -28,13 +51,6 @@ local function handle_source_loco_built(event, entity, atl_name)
   if not prototypes.entity[atl_name] then return end
 
   local surface = entity.surface
-
-  local fast_replace = surface.can_fast_replace{
-    name = atl_name,
-    position = entity.position,
-    direction = entity.direction,
-    force = entity.force
-  }
 
   ---@type LuaSurface.create_entity_param.locomotive | LuaSurface.create_entity_param.cargo_wagon
   local entity_data = {
@@ -62,7 +78,7 @@ local function handle_source_loco_built(event, entity, atl_name)
   end
 
   event.entity = new_entity
-  call_remote_built_events(source_entity_name, event)
+  draw_and_call_remote_built_events(source_entity_name, event)
 end
 
 local function handle_atl_ghost_built(event, entity, source_name)
@@ -96,7 +112,7 @@ entity_built.on_built_entity = function(event)
     -- local source_name = atl_name_to_name[entity.name]
     if source_name then
       -- ATL entity built
-      call_remote_built_events(source_name, event)
+      draw_and_call_remote_built_events(source_name, event)
     elseif atl_name then
       -- Source entity built
       handle_source_loco_built(event, entity, atl_name)
